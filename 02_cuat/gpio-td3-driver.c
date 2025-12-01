@@ -93,8 +93,14 @@ MODULE_ALIAS("platform:Crisafio_td3");
 #define DEBOUNCE_MS 20
 #define POLLING_MS  20 // Revisamos el teclado cada 20ms (50 veces por seg)
 
-#define PULSE_TIME_MS 1000       // <--- FALTABA ESTO
-#define LONG_PULSE_TIME_MS 2000  // <--- FALTABA ESTO
+/* Polling adaptativo: tiempos progresivos para ahorrar energía */
+#define POLLING_MS_FAST   20  // Actividad reciente
+#define POLLING_MS_MED    50  // Sin actividad por 10 iteraciones
+#define POLLING_MS_SLOW   100 // Sin actividad por 20 iteraciones
+#define POLLING_MS_IDLE   200 // Sin actividad por 30 iteraciones
+
+#define PULSE_TIME_MS 1000
+#define LONG_PULSE_TIME_MS 2000
 
 /* Direcciones VIRTUALES */
 static void *cm_per_map;
@@ -124,20 +130,19 @@ void set_pin(uint32_t pins, uint8_t state){
 }
 
 char scan_keypad_4x4(void *gpio_base_addr, uint32_t datain_offset) {
-    const char keypad_map[4][4] = {
+    static const char keypad_map[4][4] = {
         {'1', '2', '3', 'A'}, {'4', '5', '6', 'B'},
         {'7', '8', '9', 'C'}, {'*', '0', '#', 'D'}
     };
-    const int row_pins[4] = {L1_PIN, L2_PIN, L3_PIN, L4_PIN};
-    const int col_bits[4] = {2, 3, 4, 5};
+    static const uint32_t row_pins[4] = {L1_PIN, L2_PIN, L3_PIN, L4_PIN};
+    static const uint8_t col_bits[4] = {2, 3, 4, 5};
     uint32_t estado_pines;
-    int r, c;
+    uint8_t r, c;
 
     for (r = 0; r < 4; r++) {
         set_pin(row_pins[r], 1);
-        // Pequeño delay de hardware para que la señal se estabilice
-        // ndelay no duerme, pero es tan corto (nanosegundos) que no afecta
-        ndelay(50); 
+        // Delay reducido para estabilización (30ns suficiente para la mayoría de hardware)
+        ndelay(30);
         estado_pines = ioread32(gpio_base_addr + datain_offset);
         set_pin(row_pins[r], 0);
 
@@ -153,17 +158,19 @@ char scan_keypad_4x4(void *gpio_base_addr, uint32_t datain_offset) {
 /* --- FUNCIÓN CLAVE MODIFICADA: USO DE JIFFIES Y SCHEDULE --- */
 
 /**
- * obtener_codigo_teclado - Espera 5 teclas sin quemar CPU.
+ * obtener_codigo_teclado - Espera 5 teclas con polling adaptativo para ahorrar energía.
  * Retorna 0 si éxito, -ERESTARTSYS si fue interrumpido (Ctrl+C).
  */
 int obtener_codigo_teclado(char *buffer, void *gpio_base_addr, uint32_t datain_offset) {
-    int teclas_leidas = 0;
+    uint8_t teclas_leidas = 0;
     char tecla_siendo_presionada = '\0';
     char tecla_actual;
     char tecla_confirmada;
-    unsigned long timeout_jiffies; // Variable para calcular jiffies
+    unsigned long timeout_jiffies;
+    uint8_t iteraciones_sin_actividad = 0;
+    uint8_t polling_ms_actual = POLLING_MS_FAST;
 
-    printk(KERN_INFO "Keypad: Ingrese codigo (Sleep Polling Mode)...\n");
+    printk(KERN_DEBUG "Keypad: Ingrese codigo (Adaptive Polling Mode)...\n");
 
     while (teclas_leidas < 5) {
         
@@ -177,10 +184,13 @@ int obtener_codigo_teclado(char *buffer, void *gpio_base_addr, uint32_t datain_o
         tecla_actual = scan_keypad_4x4(gpio_base_addr, datain_offset);
 
         if (tecla_actual != '\0') {
+            // Resetear contador y polling cuando hay actividad
+            iteraciones_sin_actividad = 0;
+            polling_ms_actual = POLLING_MS_FAST;
+            
             if (tecla_actual != tecla_siendo_presionada) {
                 
-                // Debounce usando schedule_timeout en lugar de msleep
-                // Dormimos DEBOUNCE_MS
+                // Debounce usando schedule_timeout
                 timeout_jiffies = msecs_to_jiffies(DEBOUNCE_MS);
                 set_current_state(TASK_INTERRUPTIBLE);
                 schedule_timeout(timeout_jiffies);
@@ -188,7 +198,7 @@ int obtener_codigo_teclado(char *buffer, void *gpio_base_addr, uint32_t datain_o
                 tecla_confirmada = scan_keypad_4x4(gpio_base_addr, datain_offset);
 
                 if (tecla_confirmada == tecla_actual) {
-                    printk(KERN_INFO "Keypad: Tecla '%c'\n", tecla_actual);
+                    printk(KERN_DEBUG "Keypad: Tecla '%c'\n", tecla_actual);
                     buffer[teclas_leidas] = tecla_actual;
                     teclas_leidas++;
                     tecla_siendo_presionada = tecla_actual;
@@ -196,24 +206,22 @@ int obtener_codigo_teclado(char *buffer, void *gpio_base_addr, uint32_t datain_o
             }
         } else {
             tecla_siendo_presionada = '\0';
+            iteraciones_sin_actividad++;
+            
+            // Polling adaptativo: aumentar tiempo de sleep progresivamente
+            if (iteraciones_sin_actividad >= 30) {
+                polling_ms_actual = POLLING_MS_IDLE; // 200ms
+            } else if (iteraciones_sin_actividad >= 20) {
+                polling_ms_actual = POLLING_MS_SLOW; // 100ms
+            } else if (iteraciones_sin_actividad >= 10) {
+                polling_ms_actual = POLLING_MS_MED;  // 50ms
+            }
         }
 
-        /* * 3. EL TRUCO DE LOS JIFFIES PARA AHORRAR ENERGÍA 
-         * En lugar de busy-wait, le decimos al scheduler:
-         * "Sácame de la CPU durante POLLING_MS milisegundos".
-         */
-        
-        // Calculamos cuántos jiffies corresponden a nuestros ms de espera
-        timeout_jiffies = msecs_to_jiffies(POLLING_MS);
-        
-        // Cambiamos estado a INTERRUPTIBLE (para poder recibir Ctrl+C)
+        // 3. Sleep adaptativo para ahorrar energía
+        timeout_jiffies = msecs_to_jiffies(polling_ms_actual);
         set_current_state(TASK_INTERRUPTIBLE);
-        
-        // ¡Dormimos! El CPU se va a ejecutar otro proceso o a Idle.
         schedule_timeout(timeout_jiffies);
-        
-        // Al volver aquí, el tiempo ha pasado.
-        
     } 
 
     buffer[5] = '\0';
@@ -233,12 +241,12 @@ static struct file_operations my_device_ops = {
 };
 
 static int open (struct inode * inode, struct file * file) {
-    printk(KERN_INFO "gpio_td3: opened.\n");
+    printk(KERN_DEBUG "gpio_td3: opened.\n");
     return 0;
 }
 
 static ssize_t write (struct file * file, const char __user * userbuff, size_t size, loff_t* offset) {
-    static char recv_str[20]; 
+    static char recv_str[12]; // Suficiente para "Valido", "Invalido", "Actualizar" + null
     int len;
 
     if(!gpio_td3_initialized) return -EFAULT;
@@ -274,7 +282,7 @@ static ssize_t write (struct file * file, const char __user * userbuff, size_t s
 }
 
 static ssize_t read (struct file * file, char __user * userbuff, size_t count, loff_t * offset) { 
-    char codigo_ingresado[6];
+    char codigo_ingresado[5]; // Solo necesita 5 chars: "NNNN*"
     int ret;
 
     if (*offset > 0) return 0;
@@ -287,16 +295,16 @@ static ssize_t read (struct file * file, char __user * userbuff, size_t count, l
         return ret; 
     }
 
-    if (copy_to_user(userbuff, codigo_ingresado, 6)) {
+    if (copy_to_user(userbuff, codigo_ingresado, 5)) {
         return -EFAULT;
     }
 
-    *offset += 6;
-    return 6;
+    *offset += 5;
+    return 5;
 }
 
 static int close (struct inode * inode, struct file * file) {  
-    printk(KERN_INFO "gpio_td3: closed.\n");
+    printk(KERN_DEBUG "gpio_td3: closed.\n");
     return 0;
 }
 
@@ -361,7 +369,7 @@ static int probe(struct platform_device * pdev){
     iowrite32(MASCARA_SALIDAS, gpio2_map + GPIO_CLEARDATAOUT);
 
     gpio_td3_initialized = true;
-    printk(KERN_INFO "gpio_td3: Probe OK. Polling con Schedule Timeout.\n");
+    printk(KERN_INFO "gpio_td3: Probe OK. Adaptive polling enabled.\n");
     return 0;
 }
 

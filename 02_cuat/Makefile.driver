@@ -1,0 +1,37 @@
+# Makefile para compilar el driver del kernel gpio-td3-driver.c
+# 
+# IMPORTANTE: Este driver requiere:
+# 1. Headers del kernel de Linux instalados
+# 2. Permisos de root para cargar/descargar módulos
+# 3. Un device tree o platform device configurado
+#
+# Uso:
+#   make -f Makefile.driver
+#   sudo insmod gpio-td3-driver.ko
+#   sudo rmmod gpio-td3-driver
+
+obj-m += gpio-td3-driver.o
+
+KDIR ?= /lib/modules/$(shell uname -r)/build
+PWD := $(shell pwd)
+
+all:
+	$(MAKE) -C $(KDIR) M=$(PWD) modules
+
+clean:
+	$(MAKE) -C $(KDIR) M=$(PWD) clean
+	rm -f *.ko *.mod.c *.mod.o *.o modules.order Module.symvers
+
+help:
+	@echo "Makefile para compilar el driver del kernel"
+	@echo ""
+	@echo "Requisitos:"
+	@echo "  - Headers del kernel instalados (linux-headers-$(shell uname -r))"
+	@echo "  - Permisos de root"
+	@echo ""
+	@echo "Uso:"
+	@echo "  make -f Makefile.driver          # Compilar"
+	@echo "  sudo insmod gpio-td3-driver.ko    # Cargar módulo"
+	@echo "  sudo rmmod gpio-td3-driver        # Descargar módulo"
+	@echo "  dmesg | tail                      # Ver logs del kernel"
+

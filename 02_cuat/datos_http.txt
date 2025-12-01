@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Sistema de Control de Acceso</title>
+    <meta charset="utf-8">
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        h2 {
+            color: #555;
+            border-bottom: 2px solid #4CAF50;
+            padding-bottom: 10px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+            background-color: white;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        th {
+            background-color: #4CAF50;
+            color: white;
+            padding: 12px;
+            text-align: left;
+        }
+        td {
+            padding: 10px;
+            border-bottom: 1px solid #ddd;
+        }
+        tr:hover {
+            background-color: #f9f9f9;
+        }
+        form {
+            margin: 20px 0;
+            padding: 15px;
+            background-color: white;
+            border-radius: 5px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        input[type="text"] {
+            padding: 8px;
+            width: 200px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+        button {
+            padding: 8px 15px;
+            margin: 5px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        .eliminar {
+            background-color: #f44336;
+        }
+        .eliminar:hover {
+            background-color: #da190b;
+        }
+    </style>
+</head>
+<body>
+    <h1>Sistema de Control de Acceso</h1>
+    
+    <h2>Códigos Válidos</h2>
+    <table>
+        <tr>
+            <th>Código</th>
+        </tr>
+        <tr><td>0001</td></tr>
+        <tr><td>1234</td></tr>
+        <tr><td>5678</td></tr>
+    </table>
+    
+    <form action="/agregar" method="POST">
+        <label>Agregar código:</label>
+        <input type="text" name="fname" placeholder="Ej: 9999" maxlength="4" pattern="[0-9]{4}">
+        <button type="submit">Agregar</button>
+    </form>
+    
+    <form action="/eliminar" method="POST">
+        <label>Eliminar código:</label>
+        <input type="text" name="fname" placeholder="Ej: 1234" maxlength="4" pattern="[0-9]{4}">
+        <button type="submit" class="eliminar">Eliminar</button>
+    </form>
+    
+    <h2>Log de Intentos</h2>
+    <table>
+        <tr>
+            <th>Fecha</th>
+            <th>Hora</th>
+            <th>Código</th>
+            <th>Estado</th>
+        </tr>
+    </table>
+</body>
+</html>
+
